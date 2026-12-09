@@ -77,6 +77,7 @@ cargo test
 | DELETE | `/api/v1/sync/files/{id}` | Bearer | `{"deleted":true}` |
 | GET | `/api/v1/sync/prefs` | Bearer | `{"prefs":…\|null,"revision":n,"updated_at":…\|null}` |
 | PUT | `/api/v1/sync/prefs` | Bearer | Body `{"prefs":{…}}`, maks 64 KB, last-write-wins |
+| POST | `/api/v1/verify` | Bearer | Gerbang verifikasi (DuCAD Verify). Multipart: `part` (.step/.stp/.ops.json/.ducad), `spec` (`ducad.verify/1`), `baseline` opsional. 200 untuk verdict apa pun; 400, 403 `quota_exceeded`, 413 `file_too_large`, 422 `verify_timeout`, 503 `busy`/`verify_unavailable` |
 
 Balasan poll: `{"success":true,"data":{"status":"pending"}}`, atau `status`
 `completed` (+`token`), atau `error` (+`error`). Teks `error` ditampilkan apa
@@ -89,6 +90,37 @@ selain teks `error`: `conflict` (409, plus `current`: CloudFile atau `null`),
 `force=true` = timpa. Kuota dihitung dengan mengganti ukuran berkas lama bila
 menimpa. Berkas yang jauh melebihi `SYNC_MAX_FILE_MB` (+64 KB) ditolak axum
 dengan 413 tanpa body JSON.
+
+### Verify (`POST /api/v1/verify`)
+
+Menjalankan binari `ducad-cli verify` sebagai proses terpisah (crate editor
+tidak ditautkan ke server) dan mengembalikan laporan yang identik dengan run
+lokal: `{"verdict", "report", "report_md", "attestation", "runs_used",
+"runs_limit", "tier"}`. Referensi spec, kode alasan, dan atestasi:
+`ducad-editor/docs/VERIFY.md`.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+     -F part=@bracket.step -F spec=@bracket.verify.json [-F baseline=@bracket-rev-a.step] \
+     https://api.ducad.app/api/v1/verify
+```
+
+- Isi part TIDAK disimpan. Tabel `verify_runs` mencatat nama berkas (sudah
+  disanitasi), SHA-256, verdict, dan durasi saja.
+- Kuota per bulan kalender per tier dicek di dalam transaksi yang mengunci
+  baris `users`. Run yang ditolak karena spec salah atau layanan sibuk tidak
+  dihitung; run yang timeout dihitung.
+- Proses CLI jalan dengan environment kosong (tidak melihat `DATABASE_URL`,
+  `JWT_SECRET`, kunci provider), folder sementara yang selalu dihapus,
+  `--timeout` plus pembunuhan paksa 15 detik setelahnya, dan paling banyak
+  `VERIFY_CONCURRENCY` run bersamaan (permintaan lain menunggu ≤30 detik lalu
+  `busy`). Batas laju: 20 permintaan/menit per IP.
+- Bila `ducad-cli` tidak bisa dijalankan saat start, server tetap hidup dan
+  endpoint menjawab 503 `verify_unavailable`.
+- Dengan `VERIFY_SIGN_KEY_PATH` setiap laporan ditandatangani kunci layanan;
+  publikasikan `.pub`-nya agar pelanggan bisa memeriksa dengan
+  `ducad-cli verify --check-attestation … --pubkey`.
+- Belum ada pembayaran: tier Pro diberikan manual (§8).
 
 ## 4. Variabel environment
 
@@ -113,6 +145,18 @@ Tier dan kuota:
 `Pro` ke `Free`, tapi baris `users` yang sudah ada tidak dimigrasi — akun yang
 dibuat saat default masih `Pro` tetap Pro sampai diturunkan manual (§8).
 Tier yang tidak dikenal di basis data dihitung sebagai Free untuk kuota.
+
+Verify:
+
+| Env | Default | Arti |
+|---|---|---|
+| `VERIFY_CLI` | `ducad-cli` | Path binari `ducad-cli` (dicari di `PATH` bila tanpa folder) |
+| `VERIFY_RUNS_FREE` | 50 | Run per bulan akun Free |
+| `VERIFY_RUNS_PRO` | 2000 | Run per bulan akun Pro |
+| `VERIFY_MAX_FILE_MB` | 20 | Batas satu berkas part/baseline |
+| `VERIFY_TIMEOUT_SECS` | 120 | Batas waktu satu run |
+| `VERIFY_CONCURRENCY` | 2 | Run bersamaan (CPU) |
+| `VERIFY_SIGN_KEY_PATH` | — | Kunci `ducad-cli keygen`; diset tapi tak terbaca = gagal start |
 
 `SYNC_MAX_FILE_MB` juga menentukan batas body PUT berkas; bila dinaikkan,
 naikkan pula `client_max_body_size` di reverse proxy dan `max_allowed_packet`
@@ -168,6 +212,14 @@ cp env.example .env        # isi kredensial produksi
 
 `deploy.sh` sengaja **tidak** membuat `.env` otomatis dari `env.example`:
 menyalinnya akan menjalankan produksi dengan `JWT_SECRET` contoh.
+
+Image Docker hanya memuat `ducad-cli` bila build arg `DUCAD_TOOLS_URL`
+diisi URL tarball `ducad-tools-linux-x86_64.tar.gz` dari rilis DUCAD
+(`docker build --build-arg DUCAD_TOOLS_URL=… .`); tanpa itu layanan verify
+nonaktif. Tarball itu dibangun di runner Ubuntu 24.04 (glibc 2.39) sedangkan
+image runtime Debian bookworm (glibc 2.36): bila `ducad-cli --version` gagal
+di container, bangun ulang tools di bookworm atau ganti base image runtime
+ke `ubuntu:24.04`.
 
 Proses ini tidak meneminasi TLS. Taruh di belakang nginx/Caddy yang memegang
 sertifikat `api.ducad.app`, dan arahkan ke port yang dipublikasikan container.

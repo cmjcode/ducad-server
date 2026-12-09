@@ -17,12 +17,15 @@ path = "src/main.rs"
 # build OCCT (rebuild 10-15 menit).
 [dependencies]
 # Framework web
-axum = "0.8"
+# `multipart`: unggahan part di POST /api/v1/verify.
+axum = { version = "0.8", features = ["multipart"] }
 axum-extra = { version = "0.10", features = ["typed-header"] }
 tower-http = { version = "0.6", features = ["cors", "trace", "set-header"] }
 
 # Runtime async
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+# `process`/`fs`/`sync`: layanan verify menjalankan `ducad-cli` sebagai proses
+# terpisah dan membatasi jumlah run bersamaan.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "process", "fs", "sync"] }
 
 # Basis data - MySQL
 sqlx = { version = "0.9", features = [

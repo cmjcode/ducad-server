@@ -87,7 +87,8 @@ fi
 
 # Endpoint sinkronisasi: tanpa token → 401 (sebelum menyentuh data apa pun).
 for target in "GET /api/v1/sync/files" "PUT /api/v1/sync/files?name=uji.ducad&base_revision=0" \
-              "GET /api/v1/sync/prefs" "DELETE /api/v1/sync/files/tidak-ada"; do
+              "GET /api/v1/sync/prefs" "DELETE /api/v1/sync/files/tidak-ada" \
+              "POST /api/v1/verify"; do
     metode="${target%% *}"
     jalur="${target#* }"
     KODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \

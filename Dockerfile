@@ -28,6 +28,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tzdata \
     && rm -rf /var/lib/apt/lists/*
 
+# Layanan verify: `ducad-cli` dari rilis DUCAD. Opsional - tanpa build arg
+# ini endpoint /api/v1/verify menjawab 503 `verify_unavailable`.
+ARG DUCAD_TOOLS_URL=""
+RUN if [ -n "$DUCAD_TOOLS_URL" ]; then \
+        curl -fsSL "$DUCAD_TOOLS_URL" | tar -xz -C /usr/local/bin ducad-cli \
+        && /usr/local/bin/ducad-cli --version; \
+    fi
+
 COPY --from=builder /usr/src/ducad-server/target/release/ducad-server /app/ducad-server
 COPY .env /app/.env
 

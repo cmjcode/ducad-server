@@ -127,12 +127,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn skema_terpecah_menjadi_tujuh_pernyataan() {
+    fn skema_terpecah_menjadi_delapan_pernyataan() {
         let statements = split_statements(SCHEMA);
         assert_eq!(
             statements.len(),
-            7,
-            "schema.sql harus menghasilkan tepat 7 CREATE TABLE, dapat: {}",
+            8,
+            "schema.sql harus menghasilkan tepat 8 CREATE TABLE, dapat: {}",
             statements.len()
         );
         for s in &statements {
@@ -153,6 +153,7 @@ mod tests {
             "user_avatars",
             "cloud_files",
             "user_prefs",
+            "verify_runs",
         ] {
             assert!(
                 SCHEMA.contains(&format!("CREATE TABLE IF NOT EXISTS {tabel}")),

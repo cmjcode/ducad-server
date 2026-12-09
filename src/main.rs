@@ -26,6 +26,7 @@ mod models;
 mod sync;
 mod tier;
 mod users;
+mod verify;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -50,6 +51,11 @@ pub struct AppState {
     pub db: sqlx::MySqlPool,
     pub config: Arc<Config>,
     pub http: reqwest::Client,
+    /// Slot run `ducad-cli verify` bersamaan (`VERIFY_CONCURRENCY`).
+    pub verify_slots: Arc<tokio::sync::Semaphore>,
+    /// `ducad-cli` terpasang dan bisa dijalankan; bila tidak, endpoint
+    /// verify menjawab 503 `verify_unavailable` alih-alih 500 per permintaan.
+    pub verify_ready: bool,
 }
 
 #[tokio::main]
@@ -90,10 +96,13 @@ async fn main() -> anyhow::Result<()> {
         .timeout(OAUTH_HTTP_TIMEOUT)
         .build()?;
 
+    let verify_ready = probe_verify_cli(&config.verify.cli_path).await;
     let state = AppState {
         db: pool,
         config: Arc::clone(&config),
         http,
+        verify_slots: Arc::new(tokio::sync::Semaphore::new(config.verify.concurrency)),
+        verify_ready,
     };
 
     let app = router(&config).with_state(state);
@@ -117,6 +126,7 @@ fn router(config: &Config) -> Router<AppState> {
     // Klien memolling `/ticket/poll` setiap 1,5 detik (~40 req/menit), sehingga
     // batasnya dipisah agar beberapa percobaan login wajar tidak tercekik.
     let poll_limiter = middleware::rate_limit::RateLimiter::new(120, Duration::from_secs(60));
+    let verify_limiter = middleware::rate_limit::RateLimiter::new(20, Duration::from_secs(60));
 
     let auth_routes = Router::new()
         // Satu route untuk ketiga provider; segmen path-nya divalidasi di
@@ -177,9 +187,52 @@ fn router(config: &Config) -> Router<AppState> {
             "/api/v1/sync/prefs",
             get(sync::handler::get_prefs).put(sync::handler::put_prefs),
         )
+        // Gerbang verifikasi ter-hosting. Batas body = part + baseline +
+        // spec (`VerifyConfig::body_limit`); batas laju per IP terpisah dari
+        // login karena tiap run memakan CPU detik-an.
+        .route(
+            "/api/v1/verify",
+            post(verify::handler::verify)
+                .layer(DefaultBodyLimit::max(config.verify.body_limit()))
+                .layer(axum::middleware::from_fn_with_state(
+                    verify_limiter,
+                    middleware::rate_limit::enforce,
+                )),
+        )
         .layer(cors_layer(config))
         .layer(hsts_layer())
         .layer(TraceLayer::new_for_http())
+}
+
+/// Cek sekali saat start bahwa `ducad-cli` bisa dijalankan. Tidak fatal:
+/// server auth/sinkronisasi tetap berguna tanpa layanan verify.
+async fn probe_verify_cli(cli: &str) -> bool {
+    match tokio::process::Command::new(cli)
+        .arg("--version")
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .output()
+        .await
+    {
+        Ok(out) if out.status.success() => {
+            tracing::info!(
+                "layanan verify aktif: {}",
+                String::from_utf8_lossy(&out.stdout).trim()
+            );
+            true
+        }
+        Ok(out) => {
+            tracing::warn!(
+                "layanan verify nonaktif: `{cli} --version` keluar {:?}",
+                out.status.code()
+            );
+            false
+        }
+        Err(e) => {
+            tracing::warn!("layanan verify nonaktif: `{cli}` tidak bisa dijalankan ({e})");
+            false
+        }
+    }
 }
 
 async fn health() -> &'static str {

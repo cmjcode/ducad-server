@@ -56,6 +56,16 @@ pub enum AppError {
     #[error("{0}")]
     TooManyRequests(String),
 
+    /// Run verify melewati batas waktu (422, `code: verify_timeout`).
+    #[error("{0}")]
+    VerifyTimeout(String),
+    /// Semua slot run verify terpakai (503, `code: busy`).
+    #[error("{0}")]
+    Busy(String),
+    /// Layanan verify tidak dikonfigurasi di instance ini (503,
+    /// `code: verify_unavailable`).
+    #[error("{0}")]
+    Unavailable(String),
     #[error("Galat internal server")]
     Internal(#[from] anyhow::Error),
 }
@@ -69,6 +79,9 @@ impl AppError {
             AppError::PayloadTooLarge(_) => Some("file_too_large"),
             AppError::QuotaExceeded(_) => Some("quota_exceeded"),
             AppError::TooManyRequests(_) => Some("rate_limited"),
+            AppError::VerifyTimeout(_) => Some("verify_timeout"),
+            AppError::Busy(_) => Some("busy"),
+            AppError::Unavailable(_) => Some("verify_unavailable"),
             _ => None,
         }
     }
@@ -98,6 +111,10 @@ impl AppError {
             AppError::PayloadTooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg.clone()),
             AppError::QuotaExceeded(msg) => (StatusCode::FORBIDDEN, msg.clone()),
             AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
+            AppError::VerifyTimeout(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg.clone()),
+            AppError::Busy(msg) | AppError::Unavailable(msg) => {
+                (StatusCode::SERVICE_UNAVAILABLE, msg.clone())
+            }
             AppError::Internal(e) => {
                 tracing::error!("galat internal: {e:#}");
                 (StatusCode::INTERNAL_SERVER_ERROR, self.to_string())

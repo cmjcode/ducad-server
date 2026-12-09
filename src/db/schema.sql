@@ -143,3 +143,22 @@ CREATE TABLE IF NOT EXISTS user_prefs (
     updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Satu baris per run `POST /api/v1/verify` (gerbang verifikasi ter-hosting).
+-- Isi part TIDAK disimpan: hanya nama berkas (sudah disanitasi), SHA-256,
+-- verdict, dan durasi, untuk kuota bulanan per tier dan jejak audit.
+-- Baris dibuat `running` sebelum CLI dijalankan (di dalam transaksi yang
+-- mengunci baris `users`, supaya run paralel tidak sama-sama lolos kuota),
+-- lalu diperbarui ke pass/fail/error/timeout. Run yang gagal karena
+-- permintaan salah atau layanan sibuk dihapus (tidak dihitung kuota).
+CREATE TABLE IF NOT EXISTS verify_runs (
+    id          VARCHAR(36)  NOT NULL PRIMARY KEY,
+    user_id     VARCHAR(36)  NOT NULL,
+    part_name   VARCHAR(255) NOT NULL,
+    part_sha256 CHAR(64)     NOT NULL,               -- hex huruf kecil
+    verdict     VARCHAR(16)  NOT NULL,               -- running|pass|fail|error|timeout
+    duration_ms BIGINT       NULL,
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_verify_runs_user_created (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

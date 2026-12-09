@@ -3,6 +3,7 @@
 use std::env;
 
 use crate::tier::{SyncLimits, Tier};
+use crate::verify::VerifyConfig;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -49,6 +50,8 @@ pub struct Config {
 
     /// Kuota sinkronisasi berkas per tier (env `SYNC_*`).
     pub sync: SyncLimits,
+    /// Layanan verify ter-hosting (env `VERIFY_*`).
+    pub verify: VerifyConfig,
 }
 
 impl Config {
@@ -92,6 +95,7 @@ impl Config {
             .to_string(),
 
             sync: sync_limits_from_env(),
+            verify: verify_config_from_env()?,
 
             server_base_url: base,
         })
@@ -128,6 +132,36 @@ fn sync_limits_from_env() -> SyncLimits {
         max_files_free: parse_env("SYNC_MAX_FILES_FREE", d.max_files_free),
         max_files_pro: parse_env("SYNC_MAX_FILES_PRO", d.max_files_pro),
     }
+}
+
+/// Kunci tanda tangan yang diset tapi tidak terbaca adalah galat fatal (sama
+/// dengan kunci Apple): laporan tanpa tanda tangan yang diam-diam akan
+/// terlihat seperti layanan yang sengaja tidak menandatangani.
+fn verify_config_from_env() -> anyhow::Result<VerifyConfig> {
+    let d = VerifyConfig::default();
+    let sign_key_path = match env::var("VERIFY_SIGN_KEY_PATH") {
+        Ok(p) if !p.trim().is_empty() => {
+            let p = p.trim().to_string();
+            std::fs::metadata(&p).map_err(|e| {
+                anyhow::anyhow!("Tidak bisa membaca VERIFY_SIGN_KEY_PATH di '{p}': {e}")
+            })?;
+            Some(p)
+        }
+        _ => None,
+    };
+    Ok(VerifyConfig {
+        cli_path: env::var("VERIFY_CLI")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(d.cli_path),
+        runs_free: parse_env("VERIFY_RUNS_FREE", d.runs_free),
+        runs_pro: parse_env("VERIFY_RUNS_PRO", d.runs_pro),
+        max_file_bytes: parse_env_mb("VERIFY_MAX_FILE_MB", d.max_file_bytes),
+        timeout_secs: parse_env("VERIFY_TIMEOUT_SECS", d.timeout_secs).max(1),
+        concurrency: parse_env("VERIFY_CONCURRENCY", d.concurrency).max(1),
+        sign_key_path,
+    })
 }
 
 /// Env var dalam MB (biner) menjadi byte; tidak di-parse → default (byte).

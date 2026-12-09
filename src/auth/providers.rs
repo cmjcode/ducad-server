@@ -504,6 +504,7 @@ mod tests {
             allowed_origins: vec!["https://ducad.app".to_string()],
             default_license_tier: "Free".to_string(),
             sync: crate::tier::SyncLimits::default(),
+            verify: crate::verify::VerifyConfig::default(),
         }
     }
 
